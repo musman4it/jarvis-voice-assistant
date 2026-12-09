@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import datetime as dt
+import difflib
 import os
 import re
 import shutil
@@ -105,6 +106,7 @@ _START_MENU_DIRS = (
 # Websites you can open by name ("open youtube", "go to gmail")
 SITES = {
     "youtube": "https://www.youtube.com",
+    "you tube": "https://www.youtube.com",
     "google": "https://www.google.com",
     "gmail": "https://mail.google.com",
     "facebook": "https://www.facebook.com",
@@ -371,6 +373,11 @@ def open_site(name: str) -> str | None:
     if re.fullmatch(r"[a-z0-9-]+(?:\.[a-z]{2,})+", " ".join(words)) and " " not in bare:
         webbrowser.open("https://" + " ".join(words))
         return f"Opening {bare}."
+    for i in range(len(words), 0, -1):                     # "you tube" -> youtube
+        close = difflib.get_close_matches(" ".join(words[:i]), list(SITES), n=1, cutoff=0.82)
+        if close:
+            webbrowser.open(SITES[close[0]])
+            return f"Opening {close[0]}."
     return None
 
 
