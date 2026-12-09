@@ -1,0 +1,10 @@
+# Core of Jarvis v1 — install with:
+#   python -m pip install -r requirements.txt
+faster-whisper>=1.2
+sounddevice>=0.5
+numpy
+requests
+
+# Optional upgrades (uncomment one at a time):
+# piper-tts        # nicer neural voice  (see guide §12)
+# openwakeword     # hands-free "Hey Jarvis" (see guide step 7)

@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# local runtime artefacts
+notes.txt
+*.wav
+*.mp3
+_selftest*.wav
+logs/
+
+# secrets -- never commit API keys
+.env
+*.key
+secrets.*
+config.local.*
+
+# models / caches
+models/
+hf/
+voices/
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
