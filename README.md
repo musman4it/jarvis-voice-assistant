@@ -34,12 +34,20 @@ that machine — not copied from a blog post.
 | You say | What happens |
 |---|---|
 | "open notepad" / "open calculator" / "open chrome" | App opens instantly, no AI needed |
+| "open youtube" / "go to gmail" / "open youtube.com" | Opens the website in your default browser |
+| "close chrome" / "close notepad" / "quit word" | Closes the app (office apps get a save prompt) |
 | "what time is it" / "what's the date" | Instant answer |
 | "volume up" / "mute" | Instant |
 | "search for python tutorials" | Opens a browser search |
 | "note buy milk" | Appends to `notes.txt` and confirms |
+| "what can you do" | Lists the built-in commands |
 | "tell me a joke" / anything else | Local AI answers |
 | "exit" | Stops |
+
+App names are resolved against a small alias table, the Windows **App Paths**
+registry and your **Start Menu shortcuts**, so most installed apps work without
+editing any code. Websites come from the `SITES` table in `jarvis.py` (easy to
+extend), and any literal domain like `youtube.com` also works.
 
 ## What you need
 

@@ -102,6 +102,50 @@ _START_MENU_DIRS = (
     os.path.join(os.environ.get("PROGRAMDATA", ""), r"Microsoft\Windows\Start Menu\Programs"),
 )
 
+# Websites you can open by name ("open youtube", "go to gmail")
+SITES = {
+    "youtube": "https://www.youtube.com",
+    "google": "https://www.google.com",
+    "gmail": "https://mail.google.com",
+    "facebook": "https://www.facebook.com",
+    "instagram": "https://www.instagram.com",
+    "tiktok": "https://www.tiktok.com",
+    "whatsapp web": "https://web.whatsapp.com",
+    "chatgpt": "https://chatgpt.com",
+    "github": "https://github.com",
+    "stack overflow": "https://stackoverflow.com",
+    "wikipedia": "https://www.wikipedia.org",
+    "netflix": "https://www.netflix.com",
+    "amazon": "https://www.amazon.com",
+    "linkedin": "https://www.linkedin.com",
+    "twitter": "https://x.com",
+    "x": "https://x.com",
+    "reddit": "https://www.reddit.com",
+}
+
+# "close chrome" -> process name
+CLOSE_TARGETS = {
+    "chrome": "chrome.exe",
+    "google chrome": "chrome.exe",
+    "browser": "chrome.exe",
+    "edge": "msedge.exe",
+    "notepad": "notepad.exe",
+    "calculator": "CalculatorApp.exe",
+    "calc": "CalculatorApp.exe",
+    "word": "WINWORD.EXE",
+    "excel": "EXCEL.EXE",
+    "powerpoint": "POWERPNT.EXE",
+    "vs code": "Code.exe",
+    "vscode": "Code.exe",
+    "spotify": "Spotify.exe",
+    "discord": "Discord.exe",
+    "telegram": "Telegram.exe",
+    "whatsapp": "WhatsApp.exe",
+    "paint": "mspaint.exe",
+    "vlc": "vlc.exe",
+    "terminal": "WindowsTerminal.exe",
+}
+
 # --------------------------------------------------------------------------- voice out
 def speak(text: str, rate: int = 1) -> None:
     """Speak text with the Windows SAPI voice (offline, zero install)."""
@@ -308,10 +352,38 @@ def resolve_app(name: str) -> str | None:
     return None
 
 
+def _words(text: str) -> list[str]:
+    return [w for w in re.split(r"\s+", text.lower().strip(" .,!?")) if w and w not in APP_FILLER]
+
+
+def open_site(name: str) -> str | None:
+    """Open a known website, or a literal domain like youtube.com. None if not a site."""
+    words = _words(name)
+    if not words:
+        return None
+    for i in range(len(words), 0, -1):
+        phrase = " ".join(words[:i])
+        if phrase in SITES:
+            webbrowser.open(SITES[phrase])
+            return f"Opening {phrase}."
+    bare = re.sub(r"^(?:https?://)?(?:www\.)?", "", " ".join(words))
+    bare = re.sub(r"\.(?:com|org|net|io|dev|co\.uk|pk)$", "", bare)
+    if re.fullmatch(r"[a-z0-9-]+(?:\.[a-z]{2,})+", " ".join(words)) and " " not in bare:
+        webbrowser.open("https://" + " ".join(words))
+        return f"Opening {bare}."
+    return None
+
+
 def open_app(name: str) -> str:
     target = resolve_app(name)
     if not target:
-        return f"Sorry, I could not find an app called {name}. You can add it to APPS in jarvis.py."
+        site = open_site(name)
+        if site:
+            return site
+        return (
+            f"Sorry, I could not find an app or site called {name}. "
+            "You can add it to APPS or SITES in jarvis.py."
+        )
     try:
         os.startfile(target)                                # type: ignore[attr-defined]
     except OSError:
@@ -320,6 +392,82 @@ def open_app(name: str) -> str:
         except OSError:
             return f"Sorry, I could not open {name}."
     return f"Opening {name}."
+
+
+def _process_image(name: str) -> str | None:
+    """Spoken app name -> .exe name that tasklist/taskkill understands."""
+    words = _words(name)
+    for i in range(len(words), 0, -1):
+        phrase = " ".join(words[:i])
+        if phrase in CLOSE_TARGETS:
+            return CLOSE_TARGETS[phrase]
+    target = resolve_app(name)
+    if target and target.lower().endswith(".exe"):
+        return os.path.basename(target)
+    if words:
+        return words[0] + ".exe"
+    return None
+
+
+def _taskkill(image: str, force: bool) -> int:
+    cmd = ["taskkill", "/IM", image] + (["/F"] if force else [])
+    try:
+        return subprocess.run(
+            cmd, capture_output=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).returncode
+    except (OSError, subprocess.SubprocessError):
+        return 1
+
+
+# Browsers linger for ~10 s after a polite close and keep background processes,
+# so they are force-closed (tabs are restored on next start).
+FORCE_CLOSE = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
+# Apps that can lose real work: ask them politely and let the save dialog win.
+SAVE_PROMPT = {"winword.exe", "excel.exe", "powerpnt.exe", "notepad.exe", "code.exe"}
+
+
+def close_app(name: str) -> str:
+    image = _process_image(name)
+    if not image:
+        return f"Sorry, I do not know what {name} is."
+    if not _running(image):
+        return f"{name.strip().capitalize()} is not running."
+    key = image.lower()
+
+    if key in FORCE_CLOSE:
+        _taskkill(image, force=True)
+        for _ in range(8):
+            time.sleep(0.3)
+            if not _running(image):
+                break
+        return f"Closed {name}."
+
+    _taskkill(image, force=False)          # polite: lets the app prompt to save
+    for _ in range(5):
+        time.sleep(0.4)
+        if not _running(image):
+            return f"Closed {name}."
+    if key in SAVE_PROMPT:
+        return f"{name.strip().capitalize()} is asking you to save. Answer that window, or say close {name} again."
+    _taskkill(image, force=True)
+    for _ in range(5):
+        time.sleep(0.4)
+        if not _running(image):
+            return f"Closed {name}."
+    return f"Closed {name}."
+
+
+def _running(image: str) -> bool:
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {image}", "/NH"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return image.lower() in out.lower()
 
 
 def web_search(query: str) -> str:
@@ -342,6 +490,15 @@ def handle_command(text: str) -> str | None:
     if t in {"exit", "quit", "stop", "stop listening", "goodbye", "good bye", "bye"}:
         return "__EXIT__"
 
+    if t in {"close", "close it", "close app", "shut it", "quit app"}:
+        return "Close what? Say for example: close chrome."
+
+    if any(k in t for k in ("what can you do", "what can you do for me", "help", "list commands", "your commands")):
+        return (
+            "I can tell the time and date, open apps and websites, search the web, "
+            "change the volume, close apps, and save notes. Ask me anything else and I will think."
+        )
+
     if "what time" in t or re.fullmatch(r"(the )?time( is it| now)?", t):
         return "It is " + dt.datetime.now().strftime("%I:%M %p").lstrip("0") + "."
     if "what" in t and ("date" in t or "day is it" in t):
@@ -349,10 +506,25 @@ def handle_command(text: str) -> str | None:
 
     m = re.match(
         r"^(?:(?:can|could|would|will) you (?:please )?)?(?:please )?"
+        r"(?:close|shut|quit|exit|kill|stop|end)(?: down)?(?: the| my| a)? (.+)$",
+        t,
+    )
+    if m:
+        return close_app(m.group(1))
+
+    m = re.match(
+        r"^(?:(?:can|could|would|will) you (?:please )?)?(?:please )?"
         r"(?:open|launch|start|run|fire up)(?: up)?(?: the| my| a)? (.+)$",
         t,
     )
     if m:
+        return open_app(m.group(1))
+
+    m = re.match(r"^(?:go to|visit|take me to) (.+)$", t)
+    if m:
+        site = open_site(m.group(1))
+        if site:
+            return site
         return open_app(m.group(1))
 
     if "volume" in t or "sound" in t:

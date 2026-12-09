@@ -250,6 +250,39 @@ alias explicit — the resolver picks the **shortest** matching shortcut name.
 Some installed apps refuse a second instance and just focus the existing one.
 That is the app's behaviour, not Jarvis — same as double-clicking its icon.
 
+### "open youtube" does nothing / opens the wrong thing
+
+Websites are a separate table from apps. Add the ones you use in `jarvis.py`:
+
+```python
+SITES["hacker news"] = "https://news.ycombinator.com"
+```
+
+Any literal domain also works: "open youtube.com", "go to github.com".
+Rule of thumb: Jarvis first tries to launch a **program** with that name, and
+only then opens it as a **site** — which is why "open chrome" starts the browser
+while "open youtube" opens a page in it.
+
+### "close chrome" says it could not close it
+
+Chrome is not one process — it is 20+, including background helpers that keep
+running after the window disappears, and `tasklist` still lists them while they
+shut down. Browsers are therefore **force-closed** (`taskkill /F`). Tabs come
+back via Chrome's own restore bubble.
+
+Office apps are handled differently on purpose: Word/Excel/PowerPoint get a
+polite close first, and if the process is still alive Jarvis answers
+*"Word is asking you to save"* instead of destroying your work.
+
+Process names used by `close` live in `CLOSE_TARGETS` in `jarvis.py`:
+
+```python
+CLOSE_TARGETS["obs"] = "obs64.exe"
+```
+
+If the name is not in that table, Jarvis resolves it like an app and uses the
+`.exe` basename.
+
 ## Quality / speed
 
 ### Transcription is garbage
