@@ -118,15 +118,25 @@ To install somewhere other than the default (`%LOCALAPPDATA%\Programs\Ollama`):
 .\OllamaSetup.exe /DIR=D:\Ollama
 ```
 
+Fully unattended (verified on Ollama 0.40.21 — the installer is **Inno Setup**):
+
+```powershell
+Start-Process .\OllamaSetup.exe -ArgumentList `
+  '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=D:\Ollama','/LOG=D:\Downloads\ollama-install.log'
+```
+
+It writes a real log, and `"Installation process succeeded."` in that log is the
+proof it worked. No UAC prompt appeared in our run because the install target was
+a non-protected folder on D:.
+
+**Sizes to expect:** download **1,934 MB**, installed on disk **~3.4 GB** (most of
+it is the bundled ROCm/AMD GPU runtime, which is downloaded even on an Intel-only
+machine). Leave room, or use the default C: location if C: has 4 GB.
+
 > **Do not** use `winget install --location` for this package. On the build
 > machine winget downloaded all 1.9 GB and then sat idle for 7 minutes because
 > the Ollama installer does not accept winget's `--location` flag. Use the
 > official installer directly.
->
-> If a silent install is needed, run it **without** trying to detect the
-> framework: `OllamaSetup.exe /SILENT /NORESTART /DIR=D:\Ollama` and watch the
-> target folder. If the folder stays empty after a minute, run it with no flags
-> and click through the wizard.
 
 ### 2b. Keep models off the system drive (optional but recommended)
 

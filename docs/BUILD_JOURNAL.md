@@ -245,6 +245,87 @@ D:\Downloads\OllamaSetup.exe /DIR=D:\Ollama
 `--location` support for an installer, it can fail *silently after a full
 download*. Check `Get-Process winget` CPU time — if it is idle, it is stuck.
 
+### What finally worked
+
+```powershell
+Start-Process .\OllamaSetup.exe -ArgumentList `
+  '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=D:\Ollama','/LOG=D:\Downloads\ollama-install.log'
+```
+
+| Fact | Value |
+|---|---|
+| Download size | 1,934 MB |
+| SHA-256 | `613C3D713A2B2E40A24782A96A36748260E147C847D7BE2D38A1666752DB5CD2` |
+| Installer framework | Inno Setup (writes `unins000.*`, real `/LOG`) |
+| Installed size on D: | **3,442 MB** — mostly the bundled ROCm runtime |
+| Time | ~1.5 min extraction |
+| PATH | installer added `D:\Ollama` to the **user** PATH |
+| UAC | none (target was a non-protected folder) |
+| Version | `ollama version is 0.40.21` |
+
+Note the size: the installer ships AMD GPU libraries even on an Intel-only
+machine, which is why 1.9 GB becomes 3.4 GB. Budget for it.
+
+The service was then started with the model directory already redirected:
+
+```powershell
+$env:OLLAMA_MODELS = "D:\ollama\models"
+Start-Process "D:\Ollama\ollama app.exe"
+# API up: {"version":"0.40.21"} on http://localhost:11434
+```
+
+### The model landed on C: anyway (and how that was fixed)
+
+`ollama pull qwen2.5:1.5b` reported success (986 MB, 6 minutes), but the blobs
+were in `C:\Users\...\.ollama\models`, not on D: — because the shell that
+launched the server predated `setx OLLAMA_MODELS`, so the server used the default
+path.
+
+First fix attempt: move the 940 MB to D: and replace the C: folder with a
+junction (`mklink /J`). That **broke Ollama**: every request logged
+
+```
+msg="bad manifest" error="The system cannot find the path specified."
+```
+
+and `/api/tags` returned `{"models":[]}`, even though the manifest and blobs were
+physically present and the re-pull wrote them again successfully.
+
+Final fix: delete the junction (link only, target untouched), start `ollama serve`
+with the variable inside **its own** process:
+
+```powershell
+Start-Process cmd -ArgumentList '/c','set OLLAMA_MODELS=D:\ollama\models&& "D:\Ollama\ollama.exe" serve' -WindowStyle Hidden
+```
+
+Result: `ollama list` → `qwen2.5:1.5b  986 MB`, API healthy.
+
+**Lessons:** (1) a stale shell environment is enough to put a GB on the wrong
+drive, and `setx` never affects already-running processes; (2) do not use a
+junction for `OLLAMA_MODELS` — Ollama's path resolution fails through reparse
+points; (3) always confirm with
+`(Get-ChildItem <models> -Recurse -File | Measure-Object Length -Sum).Sum`.
+
+### Measured speed on this CPU
+
+```
+prompt eval rate:  41.07 tokens/s
+eval rate:          9.96 tokens/s      (20 tokens in 2.0 s)
+model in RAM:       1.2 GB, 100% CPU
+```
+
+`9.96 tok/s` is ~3× better than the pessimistic 3 tok/s estimate made from the
+CPU spec sheet — `qwen2.5:1.5b` Q4_K_M fits comfortably in this laptop's cache
+and memory bandwidth.
+
+End-to-end, via `jarvis.py`:
+
+| Command | Path | Wall clock |
+|---|---|---|
+| "what time is it" | fast tool, no AI | 4.0 s (process start + Whisper not loaded in this mode) |
+| "tell me a short joke about programmers" | AI + speech | 18.7 s (first load + generate + speak the whole answer) |
+| "note buy milk" | fast tool → `notes.txt` | instant, file verified |
+
 ---
 
 ## Phase 7 — The assistant loop

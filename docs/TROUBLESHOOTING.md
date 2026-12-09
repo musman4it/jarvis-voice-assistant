@@ -52,6 +52,62 @@ Get-Process winget | Stop-Process -Force
 .\OllamaSetup.exe /DIR=D:\Ollama
 ```
 
+### Silent install fails, or the target folder stays empty
+
+Ollama's Windows installer is **Inno Setup**, so these flags work on 0.40.x:
+
+```powershell
+Start-Process .\OllamaSetup.exe -ArgumentList `
+  '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=D:\Ollama',"/LOG=$PWD\ollama-install.log"
+```
+
+Checks, in order:
+
+1. Does the log exist and contain `Installation process succeeded.`?
+2. Is `D:\Ollama\ollama.exe` there? `& D:\Ollama\ollama.exe --version`.
+3. Did the installer add itself to PATH? It writes `D:\Ollama` into the **user**
+   PATH; a running shell will not see it. Start a new terminal.
+4. Extraction is slow on a HDD and takes 1–2 minutes even on an SSD — it unpacks
+   ~3.4 GB including the AMD ROCm runtime.
+
+### Model pulled successfully, but `ollama list` is empty and the log says `bad manifest`
+
+Real case from this build. Everything was downloaded (940 MB of blobs) but every
+request failed with:
+
+```
+level=WARN source=manifest.go:1753 msg="bad manifest" name=registry.ollama.ai/library/qwen2.5:1.5b error="The system cannot find the path specified."
+```
+
+Two causes were stacked:
+
+1. **Stale environment.** The server was launched from a shell that predated
+   `setx OLLAMA_MODELS`, so it used the default `%USERPROFILE%\.ollama\models`.
+2. **A directory junction.** That default folder had been replaced with a junction
+   (`mklink /J`) pointing at another drive. Ollama resolved the manifest, then
+   failed to resolve the blob path through the reparse point.
+
+**Fix:** never use a junction for the models folder. Start the server with the
+variable inside its own process, and verify:
+
+```powershell
+Get-Process ollama,'ollama app' | Stop-Process -Force
+[System.IO.Directory]::Delete("$env:USERPROFILE\.ollama\models", $false)  # removes link only
+Start-Process cmd -ArgumentList '/c','set OLLAMA_MODELS=D:\ollama\models&& "D:\Ollama\ollama.exe" serve' -WindowStyle Hidden
+Invoke-WebRequest http://localhost:11434/api/tags -UseBasicParsing
+ollama list
+```
+
+If a normal user environment variable is set (`setx OLLAMA_MODELS ...`), the tray
+app launched at login will inherit it correctly — the trap is only when you start
+the server from an already-open shell.
+
+Verify the bytes are where you think they are:
+
+```powershell
+(Get-ChildItem D:\ollama\models -Recurse -File | Measure-Object Length -Sum).Sum/1MB
+```
+
 ### `The file or directory is corrupted and unreadable` when running the installer
 
 This happened because the `.exe` was copied out of winget's temp folder **while

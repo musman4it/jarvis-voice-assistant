@@ -98,8 +98,11 @@ scripts/
 | Step | Time |
 |---|---|
 | Speech → text, 3.3 s of audio (`tiny.en`, int8) | **1.2 s** |
-| Local AI answer (`qwen2.5:1.5b`, ~30 words) | **2–6 s** |
-| Voice output (Windows SAPI) | starts immediately |
+| Local AI generation (`qwen2.5:1.5b`) | **9.96 tokens/s** (20 tokens in 2.0 s) |
+| Prompt processing | 41 tokens/s |
+| Fast tool ("what time is it") end-to-end | **~4 s**, mostly process startup |
+| First AI answer of a session, including speech | ~19 s (load + generate + speak) |
+| Model RAM while loaded | 1.2 GB, 100% CPU |
 
 That is good enough for commands and short questions. It is **not** a ChatGPT replacement,
 and it will not feel instant. If you want fast + smart, keep the ears and mouth local and
