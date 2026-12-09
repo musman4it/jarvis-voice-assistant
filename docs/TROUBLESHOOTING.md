@@ -218,6 +218,38 @@ Same privacy setting as above — "Let desktop apps access your microphone" must
 
 ---
 
+## App launching
+
+### "Sorry, I could not find an app called …"
+
+The resolver in `jarvis.py` tries, in order:
+
+1. `APPS` and `APP_ALIASES` (longest phrase first, so "google chrome" beats "google")
+2. the **App Paths** registry (`HKLM\...\App Paths\chrome.exe`)
+3. **Start Menu shortcuts** (fuzzy match on the name)
+4. executables on `PATH`
+
+It rejects anything it cannot verify, so `spotify` only resolves if Spotify is
+actually installed (App Paths or a Start Menu shortcut).
+
+Add your own in `jarvis.py`:
+
+```python
+APPS["obs"] = r"C:\Program Files\obs-studio\bin\64bit\obs64.exe"
+APP_ALIASES["screen recorder"] = "obs"
+```
+
+UWP / Settings-style apps use protocol names, not paths:
+`ms-settings:`, `ms-photos:`, `microsoft.windows.camera:`.
+
+If a `.lnk` name contains the words you said but the wrong app opens, make the
+alias explicit — the resolver picks the **shortest** matching shortcut name.
+
+### It opens an app but with no window / minimised
+
+Some installed apps refuse a second instance and just focus the existing one.
+That is the app's behaviour, not Jarvis — same as double-clicking its icon.
+
 ## Quality / speed
 
 ### Transcription is garbage

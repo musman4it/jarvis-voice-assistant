@@ -20,11 +20,13 @@ import ctypes
 import datetime as dt
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import webbrowser
+import winreg
 from urllib.parse import quote_plus
 
 import numpy as np
@@ -33,7 +35,7 @@ import numpy as np
 SR = 16000
 LLM_MODEL = os.getenv("JARVIS_LLM", "qwen2.5:1.5b")
 OLLAMA_CHAT = os.getenv("JARVIS_OLLAMA", "http://localhost:11434/api/chat")
-STT_MODEL = os.getenv("JARVIS_STT", "tiny.en")
+STT_MODEL = os.getenv("JARVIS_STT", "base.en")
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 NOTES_FILE = os.path.join(PROJECT_DIR, "notes.txt")
 
@@ -65,6 +67,40 @@ APPS = {
 }
 
 VK = {"up": 0xAF, "down": 0xAE, "mute": 0xAD}
+
+# Extra names people actually say, mapped to a launcher or executable.
+APP_ALIASES = {
+    "google chrome": "chrome",
+    "chrome browser": "chrome",
+    "google": "chrome",
+    "browser": "chrome",
+    "web browser": "chrome",
+    "microsoft edge": "msedge",
+    "internet explorer": "iexplore",
+    "microsoft word": "winword",
+    "microsoft excel": "excel",
+    "microsoft powerpoint": "powerpnt",
+    "powerpoint": "powerpnt",
+    "vs code": "code",
+    "vscode": "code",
+    "visual studio code": "code",
+    "sublime": "sublime_text",
+    "whatsapp": "whatsapp",
+    "telegram": "telegram",
+    "spotify": "spotify",
+    "vlc": "vlc",
+    "photos": "ms-photos:",
+    "paint": "mspaint",
+    "snipping tool": "snippingtool",
+}
+
+# words that carry no meaning when resolving an app name
+APP_FILLER = {"the", "a", "an", "app", "application", "program", "please", "up", "my"}
+
+_START_MENU_DIRS = (
+    os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs"),
+    os.path.join(os.environ.get("PROGRAMDATA", ""), r"Microsoft\Windows\Start Menu\Programs"),
+)
 
 # --------------------------------------------------------------------------- voice out
 def speak(text: str, rate: int = 1) -> None:
@@ -109,6 +145,9 @@ def _stt():
 
 
 def transcribe(audio: np.ndarray) -> str:
+    peak = float(np.abs(audio).max()) if audio.size else 0.0
+    if peak > 1e-4:                                  # lift quiet laptop mics
+        audio = np.clip(audio * min(0.9 / peak, 8.0), -1.0, 1.0)
     segments, _info = _stt().transcribe(audio, language="en", beam_size=1, vad_filter=True)
     return " ".join(s.text.strip() for s in segments).strip()
 
@@ -173,18 +212,113 @@ def _press(vk: int, times: int = 1) -> None:
         ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
 
 
+def _shortcuts() -> list[str]:
+    """All Start Menu .lnk files (cached; the walk is slow the first time)."""
+    cached = getattr(_shortcuts, "_cache", None)
+    if cached is not None:
+        return cached
+    found: list[str] = []
+    for root in _START_MENU_DIRS:
+        for dirpath, _dirs, files in os.walk(root):
+            for f in files:
+                if f.lower().endswith(".lnk"):
+                    found.append(os.path.join(dirpath, f))
+    _shortcuts._cache = found          # type: ignore[attr-defined]
+    return found
+
+
+def _app_path_from_registry(name: str) -> str | None:
+    """Look up <name>.exe in the App Paths registry keys."""
+    exes = {name, name + ".exe", name.capitalize() + ".exe"}
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for exe in exes:
+            try:
+                with winreg.OpenKey(
+                    hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\\" + exe
+                ) as key:
+                    value = str(winreg.QueryValue(key, None)).strip().strip('"')
+                    if value and os.path.exists(value):
+                        return value
+            except OSError:
+                continue
+    return None
+
+
+def _shortcut_match(words: list[str]) -> str | None:
+    """Match spoken words against Start Menu shortcut names."""
+    if not words:
+        return None
+    best: str | None = None
+    best_len = 10_000
+    for path in _shortcuts():
+        stem = os.path.splitext(os.path.basename(path))[0].lower()
+        if all(w in stem for w in words) and len(stem) < best_len:
+            best, best_len = path, len(stem)
+    if best:
+        return best
+    query = " ".join(words)
+    for path in _shortcuts():
+        stem = os.path.splitext(os.path.basename(path))[0].lower()
+        if query in stem and len(stem) < best_len:
+            best, best_len = path, len(stem)
+    return best
+
+
+def _launchable(target: str | None) -> str | None:
+    """Return a target that can actually be launched (path, .lnk or URI), or None."""
+    if not target:
+        return None
+    t = target.strip().strip('"')
+    if t.startswith(("ms-", "microsoft.")) or re.match(r"^[a-z][a-z0-9+.-]*:", t):
+        return t                                            # protocol / UWP URI
+    if os.path.exists(t):
+        return t                                            # absolute path
+    exe = _app_path_from_registry(t)                        # normal .exe apps
+    if exe:
+        return exe
+    words = [w for w in re.split(r"\s+", t.lower()) if w not in APP_FILLER]
+    lnk = _shortcut_match(words)                            # Start Menu
+    if lnk:
+        return lnk
+    exe = shutil.which(t) or shutil.which(t + ".exe")       # PATH
+    return exe
+
+
+def resolve_app(name: str) -> str | None:
+    """Turn a spoken app name into something launchable, or None."""
+    words = [w for w in re.split(r"\s+", name.lower().strip(" .,!?")) if w and w not in APP_FILLER]
+    if not words:
+        return None
+    query = " ".join(words)
+
+    # 1. explicit table / aliases, longest phrase first ("google chrome" before "google")
+    for i in range(len(words), 0, -1):
+        phrase = " ".join(words[:i])
+        raw = APPS.get(phrase) or APP_ALIASES.get(phrase)
+        found = _launchable(raw)
+        if found:
+            return found
+
+    # 2. the whole spoken name, then single words
+    for cand in (query, words[0], words[-1]):
+        found = _launchable(cand)
+        if found:
+            return found
+
+    return None
+
+
 def open_app(name: str) -> str:
-    key = name.strip().lower().rstrip(".")
-    target = APPS.get(key)
-    if target is None:
-        target = APPS.get(key.split()[0] if key.split() else "", key)
+    target = resolve_app(name)
+    if not target:
+        return f"Sorry, I could not find an app called {name}. You can add it to APPS in jarvis.py."
     try:
         os.startfile(target)                                # type: ignore[attr-defined]
-    except Exception:                                       # noqa: BLE001
+    except OSError:
         try:
             subprocess.Popen(["cmd", "/c", "start", "", target])
-        except Exception:                                   # noqa: BLE001
-            return f"Sorry, I could not find an app called {name}."
+        except OSError:
+            return f"Sorry, I could not open {name}."
     return f"Opening {name}."
 
 
@@ -213,7 +347,11 @@ def handle_command(text: str) -> str | None:
     if "what" in t and ("date" in t or "day is it" in t):
         return "Today is " + dt.datetime.now().strftime("%A, %d %B %Y") + "."
 
-    m = re.match(r"^(?:please )?open (?:the )?(.+)$", t)
+    m = re.match(
+        r"^(?:(?:can|could|would|will) you (?:please )?)?(?:please )?"
+        r"(?:open|launch|start|run|fire up)(?: up)?(?: the| my| a)? (.+)$",
+        t,
+    )
     if m:
         return open_app(m.group(1))
 
