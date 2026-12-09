@@ -49,6 +49,33 @@ registry and your **Start Menu shortcuts**, so most installed apps work without
 editing any code. Websites come from the `SITES` table in `jarvis.py` (easy to
 extend), and any literal domain like `youtube.com` also works.
 
+## Two ways to run it
+
+**Desktop app** (recommended for daily use) — a dark window with a chat log, one
+big **Talk** button, a text box, quick command buttons, a **Stop** button for
+speech, and a live brain/ears status line:
+
+```powershell
+pythonw jarvis_app.py        # no console window
+python  jarvis_app.py        # console visible, for debugging
+```
+
+**Terminal** (best while learning, shows every log line):
+
+```powershell
+python jarvis.py             # press Enter to talk
+python jarvis.py --text      # type instead of speaking
+```
+
+Both are the same engine: the app imports `handle_command()`, `ask_llm()`,
+`speak()`, `record_until_silence()` and `transcribe()` from `jarvis.py`. Recording,
+transcription, generation and speech run in worker threads and report back through
+a queue, so the window never freezes.
+
+On Windows, `Jarvis.bat` is the one-click launcher: it sets the environment, starts
+`ollama serve` only if port 11434 is closed, waits for the API, then opens the app.
+`Jarvis-CLI.bat` is the terminal equivalent.
+
 ## What you need
 
 - Windows 10/11, any CPU made after ~2015
@@ -88,6 +115,9 @@ Full walkthrough with checks, troubleshooting and upgrades:
 ```
 kit/
   jarvis.py           the assistant (mic -> text -> router/AI -> voice)
+  jarvis_app.py       desktop window (Tk) around the same engine
+  Jarvis.bat          one-click launcher: env + ollama serve + app window
+  Jarvis-CLI.bat      same, but the terminal version
   test_stt.py         microphone -> text test
   test_tts.py         text -> voice test
   wakeword.py         optional hands-free "hey jarvis" listener

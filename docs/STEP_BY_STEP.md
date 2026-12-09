@@ -289,6 +289,32 @@ exit
 
 The **first** AI answer is slow (model loading). That is normal.
 
+### 6b. The window version (no console)
+
+The terminal is fine for learning, but as a daily tool it is ugly. The same
+modules power a small Tk desktop app:
+
+```powershell
+python jarvis_app.py            # console visible (useful while editing)
+pythonw jarvis_app.py           # no console - what the shortcut uses
+```
+
+It adds:
+
+- a chat transcript with timings, so you can see what was heard even when muted
+- one big **Talk** button (records until you stop speaking) and a text box for typing
+- quick buttons: Time, Date, YouTube, Chrome, Close Chrome, Search, Note, Help
+- a **Stop** button that kills speech mid-sentence, and a **Voice** on/off switch
+
+Same `jarvis.py` underneath: `handle_command()`, `ask_llm()`, `speak()`,
+`record_until_silence()`, `transcribe()` are simply imported. All the slow work
+runs in worker threads and talks to the UI through a `queue.Queue`, so the
+window never freezes.
+
+**Launcher:** `Jarvis.bat` sets the environment, starts `ollama serve` if port
+11434 is closed, waits for the API and then runs `pythonw jarvis_app.py`.
+`Jarvis-CLI.bat` runs the old terminal version instead.
+
 ---
 
 ## Step 7 — Optional: hands-free "hey jarvis"

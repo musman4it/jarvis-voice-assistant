@@ -149,27 +149,37 @@ CLOSE_TARGETS = {
 }
 
 # --------------------------------------------------------------------------- voice out
+def speak_start(text: str, rate: int = 1) -> tuple[subprocess.Popen, str] | None:
+    """Start speaking and return (process, tempfile) so a GUI can stop it early."""
+    if not text:
+        return None
+    fd, path = tempfile.mkstemp(suffix=".txt", prefix="jarvis_tts_")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    script = (
+        "Add-Type -AssemblyName System.Speech;"
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+        f"$s.Rate = {int(rate)};"
+        "if ($env:JARVIS_TTS_VOICE) { $s.SelectVoice($env:JARVIS_TTS_VOICE) };"
+        "$s.Speak([System.IO.File]::ReadAllText($env:JARVIS_TTS_TEXT))"
+    )
+    env = dict(os.environ,
+               JARVIS_TTS_TEXT=path,
+               JARVIS_TTS_VOICE=os.getenv("JARVIS_VOICE", ""))
+    proc = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                            env=env,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return proc, path
+
+
 def speak(text: str, rate: int = 1) -> None:
     """Speak text with the Windows SAPI voice (offline, zero install)."""
-    if not text:
+    started = speak_start(text, rate)
+    if not started:
         return
-    fd, path = tempfile.mkstemp(suffix=".txt", prefix="jarvis_tts_")
+    proc, path = started
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        script = (
-            "Add-Type -AssemblyName System.Speech;"
-            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
-            f"$s.Rate = {int(rate)};"
-            "if ($env:JARVIS_TTS_VOICE) { $s.SelectVoice($env:JARVIS_TTS_VOICE) };"
-            "$s.Speak([System.IO.File]::ReadAllText($env:JARVIS_TTS_TEXT))"
-        )
-        env = dict(os.environ,
-                   JARVIS_TTS_TEXT=path,
-                   JARVIS_TTS_VOICE=os.getenv("JARVIS_VOICE", ""))
-        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                       env=env, check=False,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        proc.wait()
     finally:
         try:
             os.unlink(path)

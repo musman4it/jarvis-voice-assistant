@@ -283,6 +283,55 @@ CLOSE_TARGETS["obs"] = "obs64.exe"
 If the name is not in that table, Jarvis resolves it like an app and uses the
 `.exe` basename.
 
+## The app window
+
+### The window closes instantly and nothing happens
+
+`Jarvis.bat` runs the app with `pythonw.exe`, which has **no console** — a crash is
+invisible. Every exception is appended to `D:\jarvis\jarvis_app.log`:
+
+```powershell
+Get-Content D:\jarvis\jarvis_app.log -Tail 30
+```
+
+Classic causes:
+
+- `ModuleNotFoundError` → launched with system Python instead of the venv
+  (`.venv\Scripts\pythonw.exe`).
+- `_tkinter.TclError: expected integer but got "10.5"` → Tk 9 (Python 3.14) rejects
+  **float** font sizes. Use `11`, not `10.5`.
+- Port 11434 never came up → Ollama is not installed at `D:\Ollama` or the model
+  path is wrong (see the models section above).
+
+For live debugging run `python jarvis_app.py` instead — same window, with errors
+printed to the console.
+
+### An extra window appears with sign-in / "integrations" (Claude, OpenCode, ...)
+
+That is **Ollama's own desktop app**, not Jarvis. Recent Ollama versions ship a
+tray app with a sign-in screen for cloud models and a list of integrations (Claude
+Code, OpenCode, Codex, ...). You do **not** need an account: Jarvis talks to
+`http://localhost:11434` only, and the local model needs no login. Closing that
+window (or simply not signing in) changes nothing.
+
+If you never want to see it, remove the tray autostart; `Jarvis.bat` already starts
+the server headless when needed:
+
+```powershell
+Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\Ollama.lnk"
+```
+
+### "Talk" records but nothing is transcribed
+
+The window and the CLI use the same `record_until_silence()` + Whisper path. If the
+CLI works and the app does not, check that the app process is the venv one:
+
+```powershell
+Get-CimInstance Win32_Process |
+  Where-Object { $_.Name -eq 'pythonw.exe' } |
+  Select-Object ProcessId,CommandLine
+```
+
 ## Quality / speed
 
 ### Transcription is garbage
